@@ -1,3 +1,4 @@
+import { websiteSsoOrigins } from "./website-sso-origins.mjs";
 import crypto from "node:crypto";
 
 const encode = (bytes: Buffer) => bytes.toString("base64url");
@@ -33,11 +34,10 @@ export function createHubSsoFlows({ clock = Date.now, capacity = 500 } = {}) {
 }
 
 /** Only the one configured Hub host, or the explicitly allowed Docker DNS name. */
-export function hubBackchannelUrl(raw: string): URL {
+export function hubBackchannelUrl(raw: string, profile = "production"): URL {
   const url = new URL(raw);
-  const external = url.protocol === "https:" && url.hostname === "hub.v79sl.com" && !url.port;
-  const internal = url.protocol === "http:" && url.hostname === "v79-hub" && url.port === "3040";
-  if ((!external && !internal) || url.username || url.password || url.pathname !== "/" ||
+  const origins = websiteSsoOrigins(profile);
+  if (!origins || !origins.backchannels.includes(url.origin) || url.username || url.password || url.pathname !== "/" ||
       url.search || url.hash) throw Error("Invalid Hub SSO backchannel origin");
   return url;
 }

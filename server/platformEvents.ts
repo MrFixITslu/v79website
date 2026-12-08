@@ -39,9 +39,20 @@ export async function deliverPlatformEvent(event: V79PlatformEvent): Promise<"se
         "x-v79-signature": signature(body, timestamp),
       },
       body,
+      redirect: "error",
       signal: AbortSignal.timeout(6000),
     });
-    if (response.ok) return "sent";
+    if (response.ok) {
+      // The Hub's durable, receipt-only contract is the delivery authority,
+      // not an arbitrary successful HTTP response.
+      const receipt = await response.json().catch(() => null);
+      const duplicate = response.status === 200;
+      if ((duplicate || response.status === 201) &&
+          receipt?.id === event.id && receipt?.state === "received" &&
+          receipt?.duplicate === duplicate && receipt?.executionEnabled === false)
+        return "sent";
+      return "pending";
+    }
     if (response.status === 409 || response.status === 429 || response.status >= 500) return "pending";
     const detail = await response.json().catch(() => ({}));
     console.error("[V79 Hub Events] Event rejected:", response.status, detail?.error || "unknown error");

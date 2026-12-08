@@ -10,7 +10,7 @@ import { CrmTasksList } from "./CrmTasksList";
 import { CrmSettings } from "./CrmSettings";
 import { CrmNewLeadModal } from "./CrmNewLeadModal";
 import {
-  CRMLead,
+  CRMLead, AcceptedCRMProposal, ProposalAcceptanceInput,
   CRMMetrics,
   Prospect,
   ProspectSearchLog,
@@ -349,8 +349,20 @@ export function CrmManager({ adminToken, onUnauthorized }: CrmManagerProps) {
     }
   };
 
+  const loadAcceptedProposal=async(leadId:number):Promise<AcceptedCRMProposal|null>=>{
+    const res=await apiFetch(`/api/admin/crm/leads/${leadId}/accepted-proposal`);
+    const data=await res.json();
+    if(!res.ok)throw Error(data.error||"Could not load accepted proposal.");
+    return data.proposal;
+  };
+  const recordAcceptedProposal=async(leadId:number,input:ProposalAcceptanceInput):Promise<AcceptedCRMProposal>=>{
+    const res=await apiFetch(`/api/admin/crm/leads/${leadId}/accepted-proposal`,{method:"POST",body:JSON.stringify(input)});
+    const data=await res.json();
+    if(!res.ok)throw Error(data.error||"Could not record acceptance.");
+    return data.proposal;
+  };
   // Conversion errors must remain visible in the confirmation form.
-  const handleConvertLead = async (leadId: number, details: { contractValue: number; billingEmail: string; notes: string }) => {
+  const handleConvertLead = async (leadId: number, details: { contractValue: number; billingEmail: string; proposalId:string; approveConversion:true }) => {
     const res = await apiFetch(`/api/admin/crm/leads/${leadId}/convert`, {
       method: "POST",
       body: JSON.stringify(details)
@@ -655,6 +667,9 @@ export function CrmManager({ adminToken, onUnauthorized }: CrmManagerProps) {
           onAddCall={handleAddCall}
           onAddTask={handleAddTask}
           onToggleTaskStatus={handleToggleTaskStatus}
+          key={selectedLead.id}
+          loadAcceptedProposal={loadAcceptedProposal}
+          onRecordAcceptance={recordAcceptedProposal}
           onConvertLead={handleConvertLead}
           onArchiveLead={handleArchiveLead}
           onMergeLead={handleMergeLead}

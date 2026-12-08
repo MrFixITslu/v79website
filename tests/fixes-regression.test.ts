@@ -342,31 +342,25 @@ test("Software & Apps cards use local icons and only privacy-reviewed previews",
   const pagesLine = rawDesign.split("\n")[2];
   const PAGES = JSON.parse(pagesLine.slice("export const PAGES: Record<string,string> = ".length, -1));
 
-  const apps = [
-    { slug: "hub", icon: "/design-assets/apps/hub-icon.png", favicon: "/design-assets/apps/hub-icon.png" },
-    { slug: "tiquet", icon: "/design-assets/apps/tiquet-icon.png", favicon: "/design-assets/apps/tiquet-icon.png" },
-    { slug: "pos", icon: "/design-assets/apps/pos-icon.png", favicon: "/design-assets/apps/pos-favicon.png" },
-    { slug: "ffpro", icon: "/design-assets/apps/ffpro-icon.png", favicon: "/design-assets/apps/ffpro-icon.png" },
-    { slug: "marketing", icon: "/design-assets/apps/marketing-icon.png", favicon: "/design-assets/apps/marketing-icon.png" },
-    { slug: "academy", icon: "/design-assets/apps/academy-icon.png", favicon: "/design-assets/apps/academy-icon.png" },
-  ];
-
-  // Home page product-grid must use local Hub icons, not broken external GitHub raw links
+  const apps = ["hub", "tiquet", "pos", "ffpro", "marketing", "academy"];
   assert.equal(PAGES["/"].includes("raw.githubusercontent.com"), false, "Home must not link broken external GitHub raw images");
-  for (const app of apps) {
-    assert.ok(PAGES["/"].includes(app.icon), `Home product grid missing local icon for ${app.slug}`);
-    assert.ok(PAGES["/solutions"].includes(app.icon), `/solutions card missing Hub icon for ${app.slug}`);
-    assert.ok(PAGES["/solutions"].includes(app.favicon), `/solutions card missing favicon for ${app.slug}`);
-
-    const route = `/apps/${app.slug}`;
+  for (const slug of apps) {
+    const app = { slug, icon: `/brand/official/v1/${slug}-192.png`, favicon: `/brand/official/v1/${slug}-32.png` };
+    const route = `/apps/${slug}`;
     const html = PAGES[route];
     assert.ok(html, `Missing page ${route}`);
-    assert.ok(html.includes(app.icon), `${route} missing Hub app icon`);
-    assert.ok(html.includes(app.favicon), `${route} missing matching favicon`);
+    for (const page of ["/", "/solutions", route]) {
+      assert.ok(PAGES[page].includes(app.icon), `${page} missing official local icon for ${slug}`);
+      assert.equal(PAGES[page].includes("raw.githubusercontent.com"), false);
+    }
     assert.equal(html.includes('class="product-avatar"'), false, `${route} still contains placeholder text avatar`);
-
-    assert.ok(fs.existsSync(path.join(repo, "public", app.icon)), `Missing icon file on disk: ${app.icon}`);
-    assert.ok(fs.existsSync(path.join(repo, "public", app.favicon)), `Missing favicon file on disk: ${app.favicon}`);
+    for (const file of [app.icon, app.favicon]) {
+      const asset = fs.readFileSync(path.join(repo, "public", file));
+      assert.equal(asset.toString("hex", 0, 8), "89504e470d0a1a0a", `Invalid PNG: ${file}`);
+      const size = file.includes("-192.png") ? 192 : 32;
+      assert.equal(asset.readUInt32BE(16), size);
+      assert.equal(asset.readUInt32BE(20), size);
+    }
 
     // The restored assets are the original owner's explicitly requested illustrative
     // previews, not exports from authenticated customer workspaces. Pin each approved
@@ -541,7 +535,8 @@ test("editorial redesign enforces non-bold equal-width wordmark, clean footer wi
   // Website building service & unique editorial assets exist on disk
   assert.ok(PAGES["/services/website-design"], "Missing /services/website-design page");
   assert.ok(PAGES["/"].includes("/services/website-design"), "Home page should feature /services/website-design for SMB buyers");
-  assert.ok(PAGES["/services"].includes("explode-lines-svg"), "/services explode deck should include SVG radial architecture vectors");
+  assert.ok(PAGES["/services"].includes('class="flag-features"'), "Services must retain the flagship visual feature layout");
+  assert.ok(PAGES["/services"].includes("/design-assets/editorial/network-security.jpg"), "Services must retain bespoke ICT imagery");
   for (const imgName of [
     "hero-smb-owner.jpg",
     "web-design-studio.jpg",
@@ -562,9 +557,9 @@ test("R5 preserves credentials, featured SaaS, blog mount, social links and offi
   const raw = fs.readFileSync(path.join(repo, "shared/website-design.ts"), "utf8");
   const PAGES = JSON.parse(raw.split("\n")[2].slice("export const PAGES: Record<string,string> = ".length, -1));
   const services = PAGES["/services"];
-  assert.match(services, /class="interactive-card reveal service-motion-card service-card-wide" href="\/services\/business-software"/);
-  assert.match(services, /class="interactive-card reveal service-motion-card" href="\/services\/website-design"/);
-  assert.ok(services.includes("/design-assets/business-owner.webp"));
+  const serviceLinks = [...services.matchAll(/href="(\/services\/[^"/]+)"/g)].map(m => m[1]);
+  assert.deepEqual(serviceLinks, ["/services/business-software", "/services/digital-transformation", "/services/managed-it-support", "/services/ai-automation", "/services/networks-voip", "/services/cybersecurity", "/services/cloud-backup", "/services/website-design"]);
+  assert.ok(services.includes("/design-assets/editorial/retail-hospitality.jpg"));
   assert.ok(PAGES["/resources"].includes('id="publishedArticles"'));
   const integrations = fs.readFileSync(path.join(repo, "src/redesign/integrations.js"), "utf8");
   assert.ok(integrations.includes("fetch('/api/articles'"));

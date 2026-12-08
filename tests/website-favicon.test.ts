@@ -6,13 +6,13 @@ import { join } from 'node:path';
 const root = process.cwd();
 const read = (name: string) => readFileSync(join(root, name));
 
-test('accepted V9.3 brand icons remain valid and linked in the actual public entry', () => {
+test('approved business logo icons remain valid and linked in the actual public entry', () => {
   assert.ok(existsSync(join(root, 'branding/V79_Digital_Logo_Transparent.png')));
   const sizes: Record<string, number> = {
     'favicon-16x16.png': 16,
     'favicon-32x32.png': 32,
-    'favicon.png': 64,
-    'apple-touch-icon.png': 180,
+    'favicon.png': 192,
+    'apple-touch-icon.png': 192,
   };
   for (const [name, size] of Object.entries(sizes)) {
     const png = read('public/' + name);
