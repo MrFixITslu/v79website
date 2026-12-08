@@ -12,6 +12,8 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'website-test-'));fs.mkdirSync(pa
 const course={id:71,name:'Test course',category:'courses',price:0,pricingType:'free',curriculum:JSON.stringify([{title:'Chapter',lectures:[{id:'lesson1',title:'Lesson',videoUrl:'https://example.test/lesson.mp4'}]}]),exam:JSON.stringify([{question:'Test question',options:['A','B'],correctAnswer:1}])};
 fs.writeFileSync(path.join(tmp,'data/vision79_saas.json'),JSON.stringify([course,{...course,id:72,price:10,pricingType:'premium'}]));
 fs.writeFileSync(path.join(tmp,'data/vision79_crm_prospects.json'),JSON.stringify([{id:'test-prospect',businessName:'Test prospect',description:'Test only',location:'Castries',category:'IT',leadScore:60,workflowStatus:'discovered'}]));
+const validatorPath=process.env.V79_QA_TIQ_CONTRACT;
+const validateTiquet=validatorPath?(await import(validatorPath)).isVersionedApprovedConversion:null;
 let gatewayHits=0;
 const acceptedEvents=new Set<string>();
 const gateway=createServer((req,res)=>{
@@ -21,11 +23,15 @@ const gateway=createServer((req,res)=>{
   req.on('end',()=>{
     let payload:any={};
     try{payload=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
+    if(validateTiquet&&!validateTiquet(payload)){
+      res.writeHead(422,{'Content-Type':'application/json'});
+      res.end('{"error":"actual Tiquet contract rejected payload"}');return;
+    }
     if(payload.email!=='qa-success@example.test'){
       res.writeHead(401,{'Content-Type':'application/json'});
       res.end('{"error":"test rejection"}');return;
     }
-    if(req.headers['x-intake-secret']!=='test'||payload.source!=='website-crm-approved'||!payload.eventId){
+    if(payload.contractValueMinor!==20000||req.headers['x-intake-secret']!=='test'||payload.source!=='website-crm-approved'||!payload.eventId||payload.version!==2||payload.organizationId!=='synthetic-website-org'||!payload.approvedBy||!payload.acceptanceReference||!payload.proposalId||!payload.crmClientId||!Number.isSafeInteger(payload.contractValueMinor)||payload.currency!=='XCD'||!payload.billingEmail||!Number.isFinite(Date.parse(payload.approvedAt))){
       res.writeHead(400,{'Content-Type':'application/json'});
       res.end('{"error":"invalid conversion payload"}');return;
     }
@@ -38,12 +44,29 @@ const gateway=createServer((req,res)=>{
 await new Promise<void>(r=>gateway.listen(0,'127.0.0.1',r));
 const gatewayPort=(gateway.address() as any).port;
 const port=33000+Math.floor(Math.random()*5000),base=`http://127.0.0.1:${port}`;
-const env={...process.env,NODE_ENV:'production',PORT:String(port),CLIENT_DIST:path.join(repo,'dist/client'),CANONICAL_DOMAIN:base,CAPTCHA_MODE:'disabled',ADMIN_PASSWORD:'Initial-test-password-123!',ADMIN_RESET_TOKEN:'',ENCRYPTION_KEY:crypto.randomBytes(32).toString('hex'),V79TIQUET_INTAKE_URL:`http://127.0.0.1:${gatewayPort}/intake`,V79TIQUET_INTAKE_SECRET:'test',GEMINI_API_KEY:''};
+const env={...process.env,NODE_ENV:'production',PORT:String(port),CLIENT_DIST:path.join(repo,'dist/client'),CANONICAL_DOMAIN:base,CAPTCHA_MODE:'disabled',ADMIN_PASSWORD:'Initial-test-password-123!',ADMIN_RESET_TOKEN:'',ENCRYPTION_KEY:crypto.randomBytes(32).toString('hex'),V79TIQUET_INTAKE_URL:`http://127.0.0.1:${gatewayPort}/intake`,V79TIQUET_INTAKE_SECRET:'test',V79TIQUET_ORGANIZATION_ID:'synthetic-website-org',GEMINI_API_KEY:''};
 let logs='';let child:ReturnType<typeof spawn>;
 async function start(){child=spawn(process.execPath,[path.join(repo,'dist/server/server.cjs')],{cwd:tmp,env,stdio:['ignore','pipe','pipe']});child.stdout!.on('data',d=>logs+=d);child.stderr!.on('data',d=>logs+=d);for(let i=0;i<300;i++){try{if((await fetch(base+'/api/ready')).ok)return;}catch{}if(child.exitCode!==null)throw Error(logs);await new Promise(r=>setTimeout(r,50));}throw Error('Startup timeout: '+logs);}
 async function stop(){if(child.exitCode!==null || child.signalCode!==null)return;child.kill();await new Promise(r=>child.once('exit',r));}
 class Client {cookie='';async call(url:string,method='GET',body?:unknown,extra:Record<string,string>={}){const r=await fetch(base+url,{method,headers:{Origin:base,...(body===undefined?{}:{'Content-Type':'application/json'}),...(this.cookie?{Cookie:this.cookie}:{}),...extra},body:body===undefined?undefined:JSON.stringify(body)});const c=r.headers.get('set-cookie');if(c)this.cookie=c.split(';')[0];const text=await r.text();let data:any;try{data=JSON.parse(text)}catch{}return {status:r.status,data,text,headers:r.headers};}}
 const anon=new Client(),admin=new Client(),student=new Client();
+const proposalInput=(value:number,email:string,ref:string)=>({customerAccepted:true,contractValue:value,currency:'XCD',billingEmail:email,acceptanceReference:ref,scope:'Synthetic agreed ICT scope'});
+async function recordProposal(id:number,value:number,email:string,ref:string){
+ const url=`/api/admin/crm/leads/${id}/accepted-proposal`;
+ const body=proposalInput(value,email,ref);
+ assert.equal((await anon.call(url,'POST',body)).status,401);
+ assert.equal((await admin.call(url,'POST',{...body,customerAccepted:false})).status,422);
+ assert.equal((await admin.call(url,'POST',{...body,contractValue:1.001})).status,422);
+ const result=await admin.call(url,'POST',body);
+ assert.equal(result.status,200);
+ const proposal=result.data.proposal;
+ assert.ok(proposal.id);
+ assert.equal(proposal.contractValueMinor,value*100);
+ assert.equal((await admin.call(url,'POST',body)).data.proposal.id,proposal.id);
+ assert.equal((await admin.call(url,'POST',{...body,contractValue:value+1})).status,409);
+ return {proposalId:proposal.id,contractValue:value,billingEmail:email,approveConversion:true};
+}
+
 await test('production regression suite',{timeout:30000},async t=>{
  try {await start();
  await t.test('private artifacts, security headers and routes',async()=>{
@@ -68,8 +91,9 @@ await test('production regression suite',{timeout:30000},async t=>{
   const services=await anon.call('/services');
   assert.equal(services.status,200);
   assert.ok(services.text.includes(`<link rel="canonical" href="${base}/services" />`));
-  assert.ok(services.text.includes('V79 Ecosystem, Website &amp; ICT Services | V79 Digital'));
-  assert.ok(services.text.includes('exploded-section'));
+  assert.ok(services.text.includes('Digital Transformation, Managed ICT &amp; SaaS Services | V79 Digital'));
+  assert.ok(services.text.includes('flag-features'));
+  assert.deepEqual([...services.text.matchAll(/<a class="flag-link" href="\/services\/([^"]+)"/g)].map(m=>m[1]), ['business-software','digital-transformation','managed-it-support','ai-automation']);
   for (const route of ['/services/cybersecurity','/apps/tiquet','/faq']) assert.equal((await anon.call(route)).status,200,route);
   assert.equal((await anon.call('/services/not-a-real-service')).status,404);
   assert.ok(services.text.includes('href="/contact"'));
@@ -153,7 +177,21 @@ await test('production regression suite',{timeout:30000},async t=>{
     assert.equal(sync.data.status,'awaiting_conversion');
     assert.equal((await admin.call(`/api/admin/crm/leads/${id}/tiquet/retry`,'POST',{})).status,409);
     assert.equal(gatewayHits,0);
-    const first=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',{contractValue:100});
+    const endpoint=`/api/admin/crm/leads/${id}/convert`;
+    assert.equal((await admin.call(endpoint,'POST',{contractValue:100})).status,409);
+    assert.equal((await admin.call(`/api/admin/crm/leads/${id}`,'PUT',{isConverted:true})).status,409);
+    assert.equal((await admin.call(`/api/admin/crm/leads/${id}/stage`,'PUT',{stage:'Won'})).status,409);
+    const approved=await recordProposal(id,100,'qa-conversion@example.test','QA-accepted-1');
+    assert.equal(gatewayHits,0,'Recording evidence must not create a job');
+    assert.equal((await admin.call(`/api/admin/crm/leads/${id}/accepted-proposal`)).data.proposal.id,approved.proposalId);
+    assert.equal((await admin.call(`/api/admin/crm/leads/${id}`,'DELETE')).status,409);
+    assert.equal((await admin.call(`/api/admin/crm/leads/${id}`,'PUT',{email:'changed@example.test'})).status,409);
+
+    assert.equal((await admin.call(endpoint,'POST',{...approved,approveConversion:false})).status,409);
+    assert.equal((await admin.call(endpoint,'POST',{...approved,contractValue:101})).status,409);
+    assert.equal((await admin.call(endpoint,'POST',{...approved,proposalId:crypto.randomUUID()})).status,409);
+    assert.equal((await admin.call(endpoint,'POST',{...approved,billingEmail:'other@example.test'})).status,409);
+    const first=await admin.call(endpoint,'POST',approved);
     assert.equal(first.status,200);
     const clientId=first.data.convertedClientDetails?.clientId;
     assert.ok(clientId);
@@ -167,7 +205,8 @@ await test('production regression suite',{timeout:30000},async t=>{
     assert.equal(status,'failed','Mock Tiquet receiver permanently rejected HTTP 401');
     assert.ok(gatewayHits>0,'Approved conversion must send to Tiquet');
     assert.match(eventId,/^v79-crm-[0-9a-f-]{36}$/);
-    const second=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',{contractValue:500});
+    assert.equal((await admin.call(endpoint,'POST',{...approved,contractValue:500})).status,409);
+    const second=await admin.call(endpoint,'POST',approved);
     assert.equal(second.status,200);
     assert.equal(second.data.convertedClientDetails?.clientId,clientId);
     const again=await admin.call(`/api/admin/crm/leads/${id}/tiquet/retry`,'POST',{});
@@ -183,7 +222,9 @@ await test('production regression suite',{timeout:30000},async t=>{
     const id=created.data.lead?.id ?? created.data.id;
     assert.ok(Number.isSafeInteger(id));
     const previous=acceptedEvents.size;
-    const response=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',{contractValue:200});
+    assert.equal((await admin.call(`/api/admin/crm/leads/${id}/accepted-proposal`,'POST',proposalInput(200,'qa-success@example.test','QA-accepted-1'))).status,409);
+    const approved=await recordProposal(id,200,'qa-success@example.test','QA-accepted-2');
+    const response=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',approved);
     assert.equal(response.status,200);
     const clientId=response.data.convertedClientDetails?.clientId;
     assert.ok(clientId);
@@ -197,7 +238,8 @@ await test('production regression suite',{timeout:30000},async t=>{
     assert.equal(acceptedEvents.size,previous+1);
     const eventId=sync.data.eventId;
     const callsBefore=gatewayHits;
-    const repeat=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',{contractValue:500});
+    assert.equal((await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',{...approved,contractValue:500})).status,409);
+    const repeat=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',approved);
     assert.equal(repeat.status,200);
     assert.equal(repeat.data.convertedClientDetails?.clientId,clientId);
     assert.equal(gatewayHits,callsBefore,'Delivered conversion must not send another job');

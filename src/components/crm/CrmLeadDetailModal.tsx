@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { X, Phone, Mail, MessageSquare, Globe, MapPin, Calendar, CheckSquare, Plus, Clock, Sparkles, CheckCircle2, UserCheck, AlertCircle, Send, FileText } from "lucide-react";
-import { CRMLead, CRMActivity, CRMCallRecord, CRMTask, PipelineStage, PIPELINE_STAGES, CallOutcome } from "../../crm/types";
+import { AcceptedCRMProposal, ProposalAcceptanceInput, CRMLead, CRMActivity, CRMCallRecord, CRMTask, PipelineStage, PIPELINE_STAGES, CallOutcome } from "../../crm/types";
 
 interface CrmLeadDetailModalProps {
   lead: CRMLead;
@@ -13,7 +13,9 @@ interface CrmLeadDetailModalProps {
   onAddCall: (leadId: number, outcome: CallOutcome, durationSecs: number, notes: string, nextFollowUpAt?: string) => void;
   onAddTask: (leadId: number, title: string, dueAt: string, priority: "Low" | "Medium" | "High") => void;
   onToggleTaskStatus: (taskId: string, currentStatus: string) => void;
-  onConvertLead: (leadId: number, details: { contractValue: number; billingEmail: string; notes: string }) => Promise<void>;
+  loadAcceptedProposal:(leadId:number)=>Promise<AcceptedCRMProposal|null>;
+  onRecordAcceptance:(leadId:number,input:ProposalAcceptanceInput)=>Promise<AcceptedCRMProposal>;
+  onConvertLead: (leadId: number, details: { contractValue: number; billingEmail: string; proposalId:string; approveConversion:true }) => Promise<void>;
   onArchiveLead: (leadId: number) => void;
   onMergeLead: (primaryId: number, duplicateId: number) => void;
   allLeads: CRMLead[];
@@ -30,7 +32,7 @@ export function CrmLeadDetailModal({
   onAddCall,
   onAddTask,
   onToggleTaskStatus,
-  onConvertLead,
+  loadAcceptedProposal, onRecordAcceptance, onConvertLead,
   onArchiveLead,
   onMergeLead,
   allLeads
@@ -58,6 +60,23 @@ export function CrmLeadDetailModal({
   const [contractValue, setContractValue] = useState(lead.estimatedValue || 10000);
   const [billingEmail, setBillingEmail] = useState(lead.email);
   const [conversionNotes, setConversionNotes] = useState("");
+  const [proposal,setProposal]=useState<AcceptedCRMProposal|null>(null);
+  const [acceptanceReference,setAcceptanceReference]=useState("");
+  const [customerAccepted,setCustomerAccepted]=useState(false);
+  const [proposalReady,setProposalReady]=useState(false);
+  useEffect(()=>{
+    if(activeTab!=="convert")return;
+    let active=true;
+    setProposalReady(false);
+    loadAcceptedProposal(lead.id).then(record=>{
+      if(!active)return;
+      setProposal(record);
+      if(record){setContractValue(record.contractValueMinor/100);setBillingEmail(record.billingEmail);setConversionNotes(record.scope);setAcceptanceReference(record.acceptanceReference);}
+      setProposalReady(true);
+    }).catch(e=>{if(active)setConversionError(e.message||"Could not load acceptance.");});
+    return ()=>{active=false;};
+  },[activeTab,lead.id]);
+
 
   // Merge modal state
   const [mergeTargetId, setMergeTargetId] = useState<string>("");
@@ -116,7 +135,17 @@ export function CrmLeadDetailModal({
   const handleConvert = async (e:React.FormEvent) => {
     e.preventDefault();if(converting)return;
     setConverting(true);setConversionError("");
-    try {await onConvertLead(lead.id,{contractValue:Number(contractValue),billingEmail,notes:conversionNotes});setActiveTab("overview");}
+    try {
+      if(!proposalReady)throw Error("Load the existing proposal before continuing.");
+      if(!proposal){
+        if(!customerAccepted)throw Error("Review the actual customer acceptance evidence first.");
+        const saved=await onRecordAcceptance(lead.id,{customerAccepted:true,contractValue:Number(contractValue),currency:"XCD",billingEmail,acceptanceReference,scope:conversionNotes});
+        setProposal(saved);
+      }else{
+        await onConvertLead(lead.id,{contractValue:proposal.contractValueMinor/100,billingEmail:proposal.billingEmail,proposalId:proposal.id,approveConversion:true});
+        setActiveTab("overview");
+      }
+    }
     catch(error){setConversionError((error as Error).message||"Conversion failed. Please try again.");}
     finally{setConverting(false);}
   };
@@ -778,7 +807,7 @@ export function CrmLeadDetailModal({
               <div>
                 <h3 className="text-sm font-bold text-app-text font-display">Convert {lead.company} to Active Customer</h3>
                 <p className="text-xs text-app-text-sec">
-                  Confirm the prospect has agreed to become a client. This saves the conversion and queues the job details for Tiquet. Delivery status is shown under Workflow Health.
+                  Record the customer’s accepted quotation or signed proposal first. Then separately approve the conversion. Recording evidence does not create a Tiquet job.
                 </p>
               </div>
 
@@ -788,7 +817,7 @@ export function CrmLeadDetailModal({
                   <input
                     type="number"
                     required
-                    value={contractValue}
+                    value={contractValue} min="0" step="0.01" disabled={!!proposal}
                     onChange={(e) => setContractValue(Number(e.target.value))}
                     className="w-full bg-app-input border border-app-input-border text-app-text rounded-xl p-2.5 text-xs focus:outline-none"
                   />
@@ -798,7 +827,7 @@ export function CrmLeadDetailModal({
                   <input
                     type="email"
                     required
-                    value={billingEmail}
+                    value={billingEmail} disabled={!!proposal}
                     onChange={(e) => setBillingEmail(e.target.value)}
                     className="w-full bg-app-input border border-app-input-border text-app-text rounded-xl p-2.5 text-xs focus:outline-none"
                   />
@@ -809,13 +838,18 @@ export function CrmLeadDetailModal({
                 <label className="text-[10px] font-mono text-app-text-muted uppercase block mb-1">Contract Scope & Onboarding Notes</label>
                 <textarea
                   rows={3}
-                  value={conversionNotes}
+                  value={conversionNotes} required maxLength={2000} disabled={!!proposal}
                   onChange={(e) => setConversionNotes(e.target.value)}
                   placeholder="Details on scope of work, monthly retainer agreement, key milestones..."
                   className="w-full bg-app-input border border-app-input-border text-app-text rounded-xl p-3 text-xs focus:outline-none"
                 />
               </div>
 
+              <div>
+                <label className="text-xs block mb-1">Customer acceptance evidence reference</label>
+                <input required maxLength={500} disabled={!!proposal} value={acceptanceReference} onChange={e=>setAcceptanceReference(e.target.value)} placeholder="Signed proposal or accepted email reference" className="w-full bg-app-input border border-app-input-border rounded-xl p-2.5"/>
+              </div>
+              {!proposal?<label className="flex gap-2 items-start"><input type="checkbox" required checked={customerAccepted} onChange={e=>setCustomerAccepted(e.target.checked)}/>I reviewed actual customer acceptance of these exact terms. This is an evidence record, not the customer’s signature.</label>:<p role="status">Acceptance recorded. Review the locked terms above before approving conversion.</p>}
               {conversionError && <p role="alert" className="text-red-600 dark:text-red-300">{conversionError}</p>}<div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -825,11 +859,11 @@ export function CrmLeadDetailModal({
                   Cancel
                 </button>
                 <button
-                  type="submit" disabled={converting}
+                  type="submit" disabled={converting||!proposalReady}
                   className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition flex items-center gap-1.5 cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>{converting ? "Saving conversion…" : "Confirm Customer Conversion"}</span>
+                  <span>{converting ? "Saving…" : proposal ? "Approve Customer Conversion" : "Record Customer Acceptance"}</span>
                 </button>
               </div>
             </form>

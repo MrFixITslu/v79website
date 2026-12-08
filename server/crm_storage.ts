@@ -133,7 +133,9 @@ export class CRMStorage {
         leadInput.company || ""
       );
 
-      const nextId = list.reduce((max, l) => Math.max(max, l.id || 0), 0) + 1;
+      const counter=readJSON("crm-lead-sequence.json",{last:0});
+      const nextId = Math.max(counter.last,list.reduce((max, l) => Math.max(max, l.id || 0), 0)) + 1;
+      writeJSON("crm-lead-sequence.json",{last:nextId});
 
       // AI/deterministic scoring for new lead
       const analysis = calculateDeterministicAnalysis({
@@ -267,7 +269,7 @@ export class CRMStorage {
       if (!lead) throw Object.assign(new Error(`Lead #${id} not found`), { status: 404 });
       if (lead.isConverted) return lead; // Repeated approval is idempotent.
 
-      const clientId = `V79-CLI-${Date.now().toString().slice(-6)}`;
+      const clientId = "V79-CLI-"+crypto.randomUUID();
       const converted = this.updateLead(id, {
         isConverted: true,
         convertedAt: new Date().toISOString(),

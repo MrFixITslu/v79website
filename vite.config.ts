@@ -5,7 +5,16 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), {
+      name: 'v79-approved-website-overrides',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html) {
+          const finalLink = '<link rel="stylesheet" href="/assets/v79-home-icons-size-20261201.css">';
+          return html.replace(finalLink, '').replace('</head>', '<link rel="stylesheet" href="/brand/official/v1/native-consumers-v2.css">\n' + finalLink + '\n</head>');
+        },
+      },
+    }],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

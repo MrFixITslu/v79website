@@ -254,3 +254,12 @@ export const SAINT_LUCIA_LOCATIONS = [
 ];
 
 export { V79_SERVICE_CATALOG } from "./offerings";
+
+export interface AcceptedCRMProposal {
+  id:string; contractValueMinor:number; currency:"XCD"; billingEmail:string;
+  acceptanceReference:string; scope:string; recordedAt:string;
+}
+export interface ProposalAcceptanceInput {
+  customerAccepted:true; contractValue:number; currency:"XCD";
+  billingEmail:string; acceptanceReference:string; scope:string;
+}
