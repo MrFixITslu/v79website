@@ -3966,6 +3966,11 @@ ${designUrls}${articlesXml}</urlset>`;
   app.get('/blog', (_req,res)=>res.redirect(301, '/resources'));
   app.get('/courses', (_req,res)=>res.redirect(301, '/apps/academy'));
   app.get('/marketplace', (_req,res)=>res.redirect(301, '/solutions'));
+  // Preserve historical public software links without exposing arbitrary redirect targets.
+  app.get('/software', (_req,res)=>res.redirect(301, '/solutions'));
+  for (const slug of ['hub','tiquet','pos','ffpro','marketing','academy']) {
+    app.get('/software/' + slug, (_req,res)=>res.redirect(301, '/apps/' + slug));
+  }
   app.use((req,res,next)=>{
     if (isDev && (req.path.startsWith('/@') || req.path.startsWith('/src/') || req.path.startsWith('/node_modules/') || req.path === '/vite.svg')) {
       return next();

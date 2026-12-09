@@ -96,6 +96,13 @@ await test('production regression suite',{timeout:30000},async t=>{
   assert.deepEqual([...services.text.matchAll(/<a class="flag-link" href="\/services\/([^"]+)"/g)].map(m=>m[1]), ['business-software','digital-transformation','managed-it-support','ai-automation']);
   for (const route of ['/services/cybersecurity','/apps/tiquet','/faq']) assert.equal((await anon.call(route)).status,200,route);
   assert.equal((await anon.call('/services/not-a-real-service')).status,404);
+  for (const [from,to] of [['/software','/solutions'], ...['hub','tiquet','pos','ffpro','marketing','academy'].map(slug=>['/software/'+slug,'/apps/'+slug])]) {
+   const legacy=await fetch(base+from,{redirect:'manual'});
+   assert.equal(legacy.status,301,from);
+   assert.equal(legacy.headers.get('location'),to);
+   assert.equal((await anon.call(to)).status,200,to);
+  }
+  assert.equal((await anon.call('/software/not-a-real-product')).status,404);
   assert.ok(services.text.includes('href="/contact"'));
   const directResources=await anon.call('/resources');
   assert.equal(directResources.status,200,'V9.3 resources route must beat old static resources folder');
