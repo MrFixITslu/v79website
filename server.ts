@@ -357,7 +357,7 @@ const websiteHubSsoReady = () => Boolean(websiteSsoOrigin) && process.env.WEBSIT
   String(process.env.V79_WEBSITE_SSO_SHARED_SECRET || "").length >= 32;
 const hubSsoFlows = createHubSsoFlows();
 
-async function hubSsoBackchannel(pathname: "/api/website-sso/exchange" | "/api/website-sso/introspect" | "/api/website-sso/revoke" | "/api/website-sso/conversion-handoff", body: unknown) {
+async function hubSsoBackchannel(pathname: "/api/website-sso/exchange" | "/api/website-sso/introspect" | "/api/website-sso/revoke" | "/api/website-sso/conversion-handoff" | "/api/website-sso/commit-conversion", body: unknown) {
   if (!websiteHubSsoReady()) throw Error("Hub SSO is not configured");
   const base = hubBackchannelUrl(process.env.WEBSITE_HUB_SSO_INTERNAL_URL || (websiteSsoProfile === "staging" ? "" : "https://hub.v79sl.com"), websiteSsoProfile);
   const target = new URL(pathname, base);
@@ -2466,19 +2466,22 @@ async function startServer() {
     status: "pending" | "sent" | "failed" | "disabled";
     updatedAt: string;
     payload?: Record<string,unknown>;
+    commitmentId?:string;
+    commitmentDigest?:string;
+    customerOrganizationId?:string;
   };
   const CRM_TIQ_OUTBOX = "crm-tiquet-conversion-outbox.json";
   const conversionEntries = (): CRMTiquetDelivery[] => readJSON<CRMTiquetDelivery[]>(CRM_TIQ_OUTBOX, []);
   const conversionEventId = () => "v79-crm-" + crypto.randomUUID();
   const getConversionDelivery = (leadId: number) => conversionEntries().find(row => row.leadId === leadId);
-  function upsertConversionDelivery(leadId: number, eventId: string, status: CRMTiquetDelivery["status"], payload?:Record<string,unknown>) {
+  function upsertConversionDelivery(leadId: number, eventId: string, status: CRMTiquetDelivery["status"], payload?:Record<string,unknown>, commitment?:{commitmentId:string;commitmentDigest:string;customerOrganizationId:string}) {
     transaction(() => {
       const sourceLead = crmStorage.getLeadById(leadId);
       if (!sourceLead?.isConverted || !sourceLead.convertedAt) throw Error("Approved conversion record missing");
       const current = conversionEntries();
       const index = current.findIndex(row => row.leadId === leadId);
       if (index >= 0 && current[index].convertedAt !== sourceLead.convertedAt) throw Error("CRM lead ID reused; manual reconciliation required");
-      const entry: CRMTiquetDelivery = { leadId, convertedAt: sourceLead.convertedAt, eventId, status, updatedAt: new Date().toISOString(), payload:current[index]?.payload||payload };
+      const entry: CRMTiquetDelivery = { leadId, convertedAt: sourceLead.convertedAt, eventId, status, updatedAt: new Date().toISOString(), payload:current[index]?.payload||payload, ...(current[index]?.commitmentId?{commitmentId:current[index].commitmentId,commitmentDigest:current[index].commitmentDigest,customerOrganizationId:current[index].customerOrganizationId}:commitment||{}) };
       if (index < 0) current.push(entry);
       else current[index] = entry;
       writeJSON(CRM_TIQ_OUTBOX, current);
@@ -3035,7 +3038,22 @@ async function startServer() {
       return res.status(409).json({error:"A Tiquet job may already exist for this enquiry. Reconcile before conversion."});
     try {
       const initialProposal=acceptedFor(leadId);
-      const handoff=initialProposal?await verifyPortalHandoff(req,original,initialProposal.acceptanceReference):null;
+      let handoff:Record<string,unknown>|null=null;
+      if(initialProposal?.acceptanceReference.startsWith("hub-portal:")&&process.env.V79_COMMERCIAL_COMMITMENT_ENABLED==="1"){
+        const identity=approvalIdentity(req),body=req.body||{},snapshot=crmLeadProjection(original),session=getAdminSession(adminCookie(req));
+        if(!session?.hubHandle||original.isArchived||body.proposalId!==initialProposal.id||body.approveConversion!==true||
+          initialProposal.organizationId!==identity.organizationId||initialProposal.leadCreatedAt!==original.createdAt||
+          initialProposal.customerEmail!==original.email.toLowerCase()||exactAmount(body.contractValue)!==initialProposal.contractValueMinor||
+          String(body.billingEmail||"").trim().toLowerCase()!==initialProposal.billingEmail)throw proposalError("Approve exact accepted proposal first.");
+        if(existingOutbox?.payload&&!existingOutbox.commitmentId)throw proposalError("Historical conversion must be reconciled before commitment migration.");
+        handoff=await hubSsoBackchannel("/api/website-sso/commit-conversion",{handle:session.hubHandle,reference:initialProposal.acceptanceReference,
+          proposalId:initialProposal.id,providerOrganizationId:identity.organizationId,leadId:snapshot.leadId,leadIdentityDigest:snapshot.identityDigest,
+          contractValueMinor:initialProposal.contractValueMinor,billingEmail:initialProposal.billingEmail,scope:initialProposal.scope});
+        if(handoff.state!=="committed"||handoff.providerOrganizationId!==identity.organizationId||handoff.proposalId!==initialProposal.id||
+          typeof handoff.customerOrganizationId!=="string"||handoff.customerOrganizationId===identity.organizationId||
+          typeof handoff.id!=="string"||handoff.eventId!=="v79-crm-"+handoff.id||typeof handoff.commitmentDigest!=="string"||
+          !/^[a-f0-9]{64}$/.test(handoff.commitmentDigest))throw proposalError("Commitment receipt mismatch.");
+      }else if(initialProposal)handoff=await verifyPortalHandoff(req,original,initialProposal.acceptanceReference);
       const converted = transaction(() => {
         const existing = crmStorage.getLeadById(leadId);
         if (!existing) return null;
@@ -3058,8 +3076,10 @@ async function startServer() {
             approvedBy:identity.actor,approvedAt:record.convertedAt,acceptanceReference:proposal.acceptanceReference,
             proposalId:proposal.id,contractValueMinor:proposal.contractValueMinor,currency:proposal.currency,billingEmail:proposal.billingEmail,
             name:record.name,company:record.company,email:record.email,phone:record.phone,employees:record.employees,biggestChallenge:record.biggestChallenge,message:proposal.scope};
-          upsertConversionDelivery(leadId,conversionEventId(),"pending",payload);
-        }else if(prior.convertedAt!==record.convertedAt||prior.payload?.proposalId!==proposal.id)throw proposalError("Conversion identity conflict; reconcile manually.");
+          const commitment=handoff?.state==="committed"?{commitmentId:String(handoff.id),commitmentDigest:String(handoff.commitmentDigest),customerOrganizationId:String(handoff.customerOrganizationId)}:undefined;
+          upsertConversionDelivery(leadId,commitment?String(handoff!.eventId):conversionEventId(),"pending",payload,commitment);
+        }else if(prior.convertedAt!==record.convertedAt||prior.payload?.proposalId!==proposal.id||
+          (handoff?.state==="committed"&&(prior.commitmentId!==handoff.id||prior.commitmentDigest!==handoff.commitmentDigest||prior.eventId!==handoff.eventId)))throw proposalError("Conversion identity conflict; reconcile manually.");
         return record;
       });
       if (!converted) return res.status(404).json({error:"CRM lead not found"});
