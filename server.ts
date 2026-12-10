@@ -2496,7 +2496,9 @@ async function startServer() {
     if (entry.status === "sent") return "sent";
     // Old pending conversions have no recorded acceptance; hold for manual reconciliation.
     if(!entry.payload)throw proposalError("Historical conversion requires acceptance reconciliation.");
-    const state = await sendLeadToTiquet(entry.payload, entry.eventId, true);
+    const payload=entry.commitmentId?{...entry.payload,version:3,commitmentId:entry.commitmentId,
+      commitmentDigest:entry.commitmentDigest,customerOrganizationId:entry.customerOrganizationId}:entry.payload;
+    const state = await sendLeadToTiquet(payload, entry.eventId, true);
     upsertConversionDelivery(leadId, entry.eventId, state);
     return state;
   }
@@ -3039,7 +3041,7 @@ async function startServer() {
     try {
       const initialProposal=acceptedFor(leadId);
       let handoff:Record<string,unknown>|null=null;
-      if(initialProposal?.acceptanceReference.startsWith("hub-portal:")&&process.env.V79_COMMERCIAL_COMMITMENT_ENABLED==="1"){
+      if(initialProposal?.acceptanceReference.startsWith("hub-portal:")&&(process.env.V79_COMMERCIAL_COMMITMENT_ENABLED==="1"||existingOutbox?.commitmentId)){
         const identity=approvalIdentity(req),body=req.body||{},snapshot=crmLeadProjection(original),session=getAdminSession(adminCookie(req));
         if(!session?.hubHandle||original.isArchived||body.proposalId!==initialProposal.id||body.approveConversion!==true||
           initialProposal.organizationId!==identity.organizationId||initialProposal.leadCreatedAt!==original.createdAt||
