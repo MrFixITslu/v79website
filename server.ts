@@ -16,6 +16,7 @@ import { crmStorage } from "./server/crm_storage";
 import { pingOllama, analyzeBusinessWithAI } from "./server/crm_engine";
 import { deliverPlatformEvent, hubEventsConfigured, hubOrganizationRef } from "./server/platformEvents";
 import { generateAiPromptGuidePdf } from "./server/aiPromptGuidePdf";
+import { isVerifiedTiquetReceipt } from "./server/tiquet-receipt.mjs";
 
 // Configure environment variable definitions
 dotenv.config();
@@ -2360,12 +2361,19 @@ async function startServer() {
         "X-Intake-Secret": V79TIQUET_INTAKE_SECRET as string,
       },
       body: JSON.stringify(payload),
+      redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
-    if (res.ok) return "sent";
+    if (res.ok) {
+      const receipt = await res.json().catch(() => null);
+      if (isVerifiedTiquetReceipt(res.status, payload.eventId, receipt)) return "sent";
+      // The original event ID remains durable and Tiquet deduplicates it.
+      // A lost or invalid acknowledgement is not evidence of delivery.
+      console.warn("[V79Tiquet Gateway] Delivery receipt unverified; retaining pending conversion.");
+      return "pending";
+    }
     if (res.status >= 400 && res.status < 500 && ![408,429].includes(res.status)) {
-      const body = await res.json().catch(() => null);
-      console.warn(`[V79Tiquet Gateway] Rejected (HTTP ${res.status}): ${body?.error || "no error detail"} — will not retry.`);
+      console.warn(`[V79Tiquet Gateway] Rejected (HTTP ${res.status}) — will not retry automatically.`);
       return "failed";
     }
     return "pending"; // Retry transient errors

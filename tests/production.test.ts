@@ -15,6 +15,7 @@ fs.writeFileSync(path.join(tmp,'data/vision79_crm_prospects.json'),JSON.stringif
 const validatorPath=process.env.V79_QA_TIQ_CONTRACT;
 const validateTiquet=validatorPath?(await import(validatorPath)).isVersionedApprovedConversion:null;
 let gatewayHits=0;
+let gatewayReceiptAllowed=false;
 const acceptedEvents=new Set<string>();
 const gateway=createServer((req,res)=>{
   gatewayHits++;
@@ -38,7 +39,12 @@ const gateway=createServer((req,res)=>{
     const repeated=acceptedEvents.has(payload.eventId);
     acceptedEvents.add(payload.eventId);
     res.writeHead(repeated?200:201,{'Content-Type':'application/json'});
-    res.end(JSON.stringify({success:true,jobId:'mock-job-1',action:repeated?'already_processed':'created'}));
+    // Simulate a committed conversion whose first HTTP acknowledgement is incomplete.
+    if(!gatewayReceiptAllowed){res.end(JSON.stringify({success:true}));return;}
+    res.end(JSON.stringify({success:true,eventId:payload.eventId,
+      jobId:'11111111-1111-4111-8111-111111111111',
+      clientId:'22222222-2222-4222-8222-222222222222',
+      action:repeated?'already_processed':'created'}));
   });
 });
 await new Promise<void>(r=>gateway.listen(0,'127.0.0.1',r));
@@ -236,7 +242,15 @@ await test('production regression suite',{timeout:30000},async t=>{
     const clientId=response.data.convertedClientDetails?.clientId;
     assert.ok(clientId);
     let sync:any=null;
-    for(let attempt=0;attempt<50;attempt++){
+    for(let attempt=0;attempt<50&&acceptedEvents.size===previous;attempt++){
+      await new Promise(r=>setTimeout(r,50));
+    }
+    assert.equal(acceptedEvents.size,previous+1,'The simulated receiver committed the first request');
+    sync=await admin.call(`/api/admin/crm/leads/${id}/tiquet-sync`);
+    assert.equal(sync.data.status,'pending','Incomplete HTTP success is not a verified delivery');
+    const unverifiedEventId=sync.data.eventId;
+    gatewayReceiptAllowed=true;
+    for(let attempt=0;attempt<75;attempt++){
       sync=await admin.call(`/api/admin/crm/leads/${id}/tiquet-sync`);
       if(sync.data.status==='sent')break;
       await new Promise(r=>setTimeout(r,100));
@@ -244,6 +258,7 @@ await test('production regression suite',{timeout:30000},async t=>{
     assert.equal(sync.data.status,'sent');
     assert.equal(acceptedEvents.size,previous+1);
     const eventId=sync.data.eventId;
+    assert.equal(eventId,unverifiedEventId,'Verified replay must retain the original event identity');
     const callsBefore=gatewayHits;
     assert.equal((await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',{...approved,contractValue:500})).status,409);
     const repeat=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',approved);

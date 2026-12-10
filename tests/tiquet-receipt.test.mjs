@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {isVerifiedTiquetReceipt} from '../server/tiquet-receipt.mjs';
+const eventId='v79-crm-11111111-1111-4111-8111-111111111111';
+const body={success:true,eventId,jobId:'22222222-2222-4222-8222-222222222222',clientId:'33333333-3333-4333-8333-333333333333',action:'created'};
+test('accepts exact created and idempotent replay receipts',()=>{assert.equal(isVerifiedTiquetReceipt(201,eventId,body),true);assert.equal(isVerifiedTiquetReceipt(200,eventId,{...body,action:'already_processed'}),true)});
+test('ambiguous success is not delivery',()=>{for(const v of [null,{},[],{success:true},'ok'])assert.equal(isVerifiedTiquetReceipt(200,eventId,v),false)});
+test('wrong event or invalid original event rejected',()=>{assert.equal(isVerifiedTiquetReceipt(201,eventId,{...body,eventId:'other'}),false);assert.equal(isVerifiedTiquetReceipt(201,'invalid',{...body,eventId:'invalid'}),false)});
+test('both valid UUID identities required',()=>{for(const k of ['jobId','clientId'])for(const v of [null,1,'','missing','x'.repeat(500)])assert.equal(isVerifiedTiquetReceipt(201,eventId,{...body,[k]:v}),false)});
+test('status and action must agree',()=>{for(const s of [200,202,204,302,400,500])assert.equal(isVerifiedTiquetReceipt(s,eventId,body),false);assert.equal(isVerifiedTiquetReceipt(201,eventId,{...body,action:'already_processed'}),false)});
+test('success flag must be literal true',()=>{for(const v of [false,1,'true',null])assert.equal(isVerifiedTiquetReceipt(201,eventId,{...body,success:v}),false)});
