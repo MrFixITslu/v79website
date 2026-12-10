@@ -164,6 +164,17 @@ await test('production regression suite',{timeout:30000},async t=>{
     assert.equal((await anon.call('/api/health')).status,200);
     const response=await anon.call('/api/leads','POST',{name:'Test Contact',company:'Test Co',email:'contact@example.test',phone:'000000000'});
     assert.equal(response.status,201);
+    assert.ok(Number.isSafeInteger(response.data.crmLeadId) && response.data.crmLeadId > 0);
+    const linked=await admin.call('/api/admin/leads');
+    assert.equal(linked.data.find((row:any)=>row.id===response.data.id)?.crmLeadId,response.data.crmLeadId,
+      'Website and CRM records must retain the exact link after the enquiry commits');
+    const repeat=await anon.call('/api/leads','POST',{name:'Repeat Contact',company:'Test Co',email:'contact@example.test',phone:'000000000'});
+    assert.equal(repeat.status,201,'Repeat enquiry should remain capturable');
+    assert.equal(repeat.data.isDuplicate,true,'CRM should flag the repeat enquiry');
+    assert.notEqual(repeat.data.crmLeadId,response.data.crmLeadId,'Repeat enquiry must receive its own CRM ID');
+    const afterRepeat=await admin.call('/api/admin/leads');
+    assert.equal(afterRepeat.data.find((row:any)=>row.id===response.data.id)?.crmLeadId,response.data.crmLeadId);
+    assert.equal(afterRepeat.data.find((row:any)=>row.id===repeat.data.id)?.crmLeadId,repeat.data.crmLeadId);
     let status='pending';
     for(let attempt=0;attempt<30;attempt++){
       const snapshot=await admin.call('/api/admin/leads');

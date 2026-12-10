@@ -750,6 +750,20 @@ class DocumentDatabase {
     });
   }
 
+  // Keep the exact relationship created in the same enquiry transaction.
+  // Older records without a link remain subject to manual reconciliation.
+  bindCrmLeadId(websiteLeadId: number, crmLeadId: number): void {
+    if (![websiteLeadId, crmLeadId].every(id => Number.isSafeInteger(id) && id > 0))
+      throw new Error("Invalid Website or CRM lead identity");
+    const list = this.readLeads();
+    const row = list.find((lead: any) => lead.id === websiteLeadId);
+    if (!row || (row.crmLeadId !== undefined && row.crmLeadId !== crmLeadId) ||
+        list.some((lead: any) => lead.id !== websiteLeadId && lead.crmLeadId === crmLeadId))
+      throw new Error("Website to CRM lead identity conflict");
+    row.crmLeadId = crmLeadId;
+    this.writeLeads(list);
+  }
+
   // Tracks delivery of this lead to the V79Tiquet gateway, separate from
   // the visitor-facing status/adminNotes above. tiquetEventId is set once,
   // on creation, and reused on every retry attempt.
@@ -2792,6 +2806,7 @@ async function startServer() {
         location: location || "Saint Lucia"
       }, "Website Contact Form");
 
+      db.bindCrmLeadId(newLead.id, crmCaptureResult.lead.id);
       const eventId = crypto.randomUUID();
       const hubEventId = crypto.randomUUID();
       db.updateLeadTiquetSync(newLead.id, eventId, "pending");
@@ -3010,8 +3025,11 @@ async function startServer() {
       return res.status(409).json({error:"Historical converted lead: reconcile existing Tiquet job before resubmitting"});
     const historicDelivered = !existingOutbox && db.getLeads().some((row:any) =>
       row.tiquetSyncStatus === "sent" &&
-      typeof row.email === "string" && typeof original.email === "string" &&
-      row.email.trim().toLowerCase() === original.email.trim().toLowerCase()
+      (row.crmLeadId === leadId ||
+       // Historical Website rows have no exact CRM link; hold them conservatively.
+       (row.crmLeadId == null && typeof row.email === "string" &&
+        typeof original.email === "string" &&
+        row.email.trim().toLowerCase() === original.email.trim().toLowerCase()))
     );
     if (historicDelivered)
       return res.status(409).json({error:"A Tiquet job may already exist for this enquiry. Reconcile before conversion."});
