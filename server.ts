@@ -17,6 +17,7 @@ import { pingOllama, analyzeBusinessWithAI } from "./server/crm_engine";
 import { deliverPlatformEvent, hubEventsConfigured, hubOrganizationRef } from "./server/platformEvents";
 import { generateAiPromptGuidePdf } from "./server/aiPromptGuidePdf";
 import { isVerifiedTiquetReceipt } from "./server/tiquet-receipt.mjs";
+import { requiresDurableCommitment, allowsNewConversionDelivery } from "./server/commercial-conversion-policy.mjs";
 
 // Configure environment variable definitions
 dotenv.config();
@@ -3041,7 +3042,7 @@ async function startServer() {
     try {
       const initialProposal=acceptedFor(leadId);
       let handoff:Record<string,unknown>|null=null;
-      if(initialProposal?.acceptanceReference.startsWith("hub-portal:")&&(process.env.V79_COMMERCIAL_COMMITMENT_ENABLED==="1"||existingOutbox?.commitmentId)){
+      if(initialProposal&&requiresDurableCommitment(initialProposal.acceptanceReference,existingOutbox,process.env.V79_COMMERCIAL_COMMITMENT_ENABLED==="1")){
         const identity=approvalIdentity(req),body=req.body||{},snapshot=crmLeadProjection(original),session=getAdminSession(adminCookie(req));
         if(!session?.hubHandle||original.isArchived||body.proposalId!==initialProposal.id||body.approveConversion!==true||
           initialProposal.organizationId!==identity.organizationId||initialProposal.leadCreatedAt!==original.createdAt||
@@ -3072,6 +3073,7 @@ async function startServer() {
            String(body.billingEmail||"").trim().toLowerCase()!==proposal.billingEmail)
           throw proposalError("Record customer acceptance and approve the exact accepted proposal first.");
         if(existing.isConverted&&!prior?.payload)throw proposalError("Historical conversion requires reconciliation.");
+         if(!prior&&!allowsNewConversionDelivery(proposal.acceptanceReference,handoff))throw proposalError("Durable Hub commitment required for new portal conversion.");
         const record=existing.isConverted?existing:crmStorage.convertLeadToClient(leadId,{contractValue:proposal.contractValueMinor/100,billingEmail:proposal.billingEmail,notes:proposal.scope},identity.actor);
         if(!prior){
           const payload={version:2,crmClientId:record.convertedClientDetails?.clientId,organizationId:proposal.organizationId,
