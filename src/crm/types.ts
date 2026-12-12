@@ -66,7 +66,8 @@ export interface CRMLead {
   stage: PipelineStage;
   status: LeadStatus;
   priority: LeadPriority;
-  estimatedValue?: number; // In XCD or USD
+  estimatedValue?: number; // Legacy amounts may have unclassified currency
+  estimatedCurrency?: "XCD" | "USD" | null;
   location: string; // District in Saint Lucia (e.g. "Gros Islet", "Castries", "Rodney Bay")
   businessCategory: string; // e.g. "Restaurant & Hospitality", "Retail", "Healthcare", "Legal"
   website?: string;
@@ -218,7 +219,8 @@ export interface CRMMetrics {
   wonCustomers: number;
   lostLeads: number;
   conversionRate: number; // percentage
-  pipelineValue: number; // total estimated currency
+  pipelineValue: number; // Legacy compatibility only; not a trustworthy open monetary total
+  openPipeline?: import("./pipelineTruth").PipelineTotals;
   sourcePerformance: {
     source: string;
     count: number;

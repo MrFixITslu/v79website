@@ -2945,7 +2945,7 @@ async function startServer() {
       if(protectedKeys.some(key=>Object.hasOwn(req.body||{},key))||
          (!lead.isConverted&&(req.body?.stage==="Won"||req.body?.status==="Converted")))
         return res.status(409).json({error:"Use the dedicated accepted proposal conversion workflow."});
-      if(acceptedFor(id)&&["name","company","email","phone","estimatedValue"].some(key=>Object.hasOwn(req.body||{},key)&&req.body[key]!== (lead as any)[key]))
+      if(acceptedFor(id)&&["name","company","email","phone","estimatedValue","estimatedCurrency"].some(key=>Object.hasOwn(req.body||{},key)&&req.body[key]!== (lead as any)[key]))
         return res.status(409).json({error:"Accepted proposal identity and value require explicit reconciliation."});
       const updated = transaction(() => crmStorage.updateLead(id, req.body, "Admin"));
       res.json(updated);
@@ -3074,7 +3074,7 @@ async function startServer() {
           throw proposalError("Record customer acceptance and approve the exact accepted proposal first.");
         if(existing.isConverted&&!prior?.payload)throw proposalError("Historical conversion requires reconciliation.");
          if(!prior&&!allowsNewConversionDelivery(proposal.acceptanceReference,handoff))throw proposalError("Durable Hub commitment required for new portal conversion.");
-        const record=existing.isConverted?existing:crmStorage.convertLeadToClient(leadId,{contractValue:proposal.contractValueMinor/100,billingEmail:proposal.billingEmail,notes:proposal.scope},identity.actor);
+        const record=existing.isConverted?existing:crmStorage.convertLeadToClient(leadId,{contractValue:proposal.contractValueMinor/100,contractCurrency:proposal.currency,billingEmail:proposal.billingEmail,notes:proposal.scope},identity.actor);
         if(!prior){
           const payload={version:2,crmClientId:record.convertedClientDetails?.clientId,organizationId:proposal.organizationId,
             approvedBy:identity.actor,approvedAt:record.convertedAt,acceptanceReference:proposal.acceptanceReference,

@@ -1,3 +1,4 @@
+import { estimateLabel } from "../../crm/pipelineTruth";
 import { useState, useMemo } from "react";
 import { Phone, Mail, MessageSquare, Search, Filter, ExternalLink, Archive, CheckCircle2, ChevronRight, AlertCircle, ArrowUpDown } from "lucide-react";
 import { CRMLead, PipelineStage, PIPELINE_STAGES, SAINT_LUCIA_LOCATIONS } from "../../crm/types";
@@ -50,6 +51,8 @@ export function CrmLeadTable({
         } else if (sortField === "leadScore") {
           diff = b.leadScore - a.leadScore;
         } else if (sortField === "estimatedValue") {
+          const ac=a.estimatedCurrency||"unclassified",bc=b.estimatedCurrency||"unclassified";
+          if(ac!==bc)return ac.localeCompare(bc);
           diff = (b.estimatedValue || 0) - (a.estimatedValue || 0);
         }
         return sortAsc ? -diff : diff;
@@ -244,7 +247,7 @@ export function CrmLeadTable({
 
                     {/* Value */}
                     <td className="py-3.5 px-4 font-mono font-semibold text-emerald-500">
-                      ${(lead.estimatedValue || 0).toLocaleString()} XCD
+                      {estimateLabel(lead)}
                     </td>
 
                     {/* Location */}
