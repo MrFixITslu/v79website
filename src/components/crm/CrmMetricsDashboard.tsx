@@ -1,6 +1,7 @@
 import { Users, TrendingUp, DollarSign, Clock, CheckCircle2, PhoneCall, ArrowUpRight, MapPin, Sparkles } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from "recharts";
 import { CRMMetrics, CRMLead, CRMTask } from "../../crm/types";
+import { estimateLabel, pipelineCurrencyLabel } from "../../crm/pipelineTruth";
 
 interface CrmMetricsDashboardProps {
   metrics: CRMMetrics | null;
@@ -52,9 +53,9 @@ export function CrmMetricsDashboard({
             <DollarSign className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="text-2xl font-bold font-mono text-emerald-500">
-            ${metrics.pipelineValue.toLocaleString()} <span className="text-xs font-normal text-app-text-sec">XCD</span>
+            {metrics.openPipeline && metrics.openPipeline.status!=="unavailable" ? <><div>{pipelineCurrencyLabel(metrics.openPipeline.xcdMinor,"XCD")}</div><div className="text-sm">{pipelineCurrencyLabel(metrics.openPipeline.usdMinor,"USD")}</div></>:"Unavailable"}
           </div>
-          <div className="text-[11px] text-app-text-muted">Active opportunity potential</div>
+          <div className="text-[11px] text-app-text-muted">{metrics.openPipeline ? metrics.openPipeline.unclassifiedCount+" unclassified open estimates" : "Open pipeline not reported"}</div>
         </div>
 
         <div className="glass p-4 rounded-2xl border border-app-border bg-app-aside-bg/40 space-y-1">
@@ -161,7 +162,7 @@ export function CrmMetricsDashboard({
                   </div>
                   <div className="text-right">
                     <div className="font-mono font-bold text-emerald-500">
-                      ${(lead.estimatedValue || 0).toLocaleString()} XCD
+                      {estimateLabel(lead)}
                     </div>
                     <div className="text-[10px] text-app-text-muted">{lead.stage}</div>
                   </div>
@@ -178,7 +179,7 @@ export function CrmMetricsDashboard({
         <div className="glass rounded-2xl p-6 border border-app-border bg-app-aside-bg/40 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-app-text font-display">Monthly Pipeline Volume & Won Revenue</h3>
+              <h3 className="text-sm font-bold text-app-text font-display">Monthly lead volume and deals won</h3>
               <p className="text-xs text-app-text-sec">Lead flow and won deal counts across the last 6 months.</p>
             </div>
           </div>
@@ -187,7 +188,7 @@ export function CrmMetricsDashboard({
               <TrendingUp className="w-8 h-8 text-app-text-muted/40" />
               <p className="text-xs text-app-text-sec font-medium">No CRM pipeline data yet</p>
               <p className="text-[11px] text-app-text-muted max-w-sm">
-                Monthly volume and won revenue will display here automatically as inquiries are submitted or created.
+                Monthly lead and won-deal counts will display as inquiries are submitted or created.
               </p>
             </div>
           ) : (

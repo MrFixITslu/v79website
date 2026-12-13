@@ -1,3 +1,4 @@
+import { estimateMinor, validEstimateCurrency, openPipelineTotals } from "../src/crm/pipelineTruth";
 import { readJSON, writeJSON, transaction } from "./persistence";
 import fs from "fs";
 import path from "path";
@@ -126,6 +127,8 @@ export class CRMStorage {
     return transaction(() => {
       const list = readJSON<CRMLead[]>(CRM_LEADS_FILE, []);
 
+      if(leadInput.estimatedCurrency!=null&&(!validEstimateCurrency(leadInput.estimatedCurrency)||estimateMinor(leadInput.estimatedValue)===null))
+        throw Object.assign(new Error("Invalid classified estimate"),{status:400});
       // Duplicate detection
       const existingDuplicate = this.detectDuplicate(
         leadInput.email || "",
@@ -165,7 +168,8 @@ export class CRMStorage {
         stage: leadInput.stage || "New",
         status: "Active",
         priority: leadInput.priority || (analysis.leadScore >= 80 ? "High" : "Medium"),
-        estimatedValue: leadInput.estimatedValue || (analysis.leadScore >= 80 ? 10000 : 5000),
+        estimatedValue: leadInput.estimatedValue ?? (analysis.leadScore >= 80 ? 10000 : 5000),
+        estimatedCurrency: validEstimateCurrency(leadInput.estimatedCurrency) && estimateMinor(leadInput.estimatedValue)!==null ? leadInput.estimatedCurrency : null,
         location: leadInput.location || "Castries",
         businessCategory: leadInput.businessCategory || "Commercial",
         website: leadInput.website || "",
@@ -225,6 +229,13 @@ export class CRMStorage {
       if (idx === -1) throw Object.assign(new Error(`Lead #${id} not found`), { status: 404 });
 
       const prev = list[idx];
+      if(Object.hasOwn(updates,"estimatedCurrency") && updates.estimatedCurrency!==null &&
+         !validEstimateCurrency(updates.estimatedCurrency))throw Object.assign(new Error("Invalid estimate currency"),{status:400});
+      if(Object.hasOwn(updates,"estimatedValue") && updates.estimatedValue!==prev.estimatedValue &&
+         !Object.hasOwn(updates,"estimatedCurrency"))updates={...updates,estimatedCurrency:null};
+      if(validEstimateCurrency(updates.estimatedCurrency) &&
+         estimateMinor(Object.hasOwn(updates,"estimatedValue")?updates.estimatedValue:prev.estimatedValue)===null)
+        throw Object.assign(new Error("Invalid classified estimate amount"),{status:400});
       const now = new Date().toISOString();
 
       // Stage change tracking
@@ -263,7 +274,7 @@ export class CRMStorage {
     });
   }
 
-  convertLeadToClient(id: number, details: { contractValue?: number; billingEmail?: string; notes?: string }, author: string = "Admin"): CRMLead {
+  convertLeadToClient(id: number, details: { contractValue?: number; contractCurrency?: "XCD"; billingEmail?: string; notes?: string }, author: string = "Admin"): CRMLead {
     return transaction(() => {
       const lead = this.getLeadById(id);
       if (!lead) throw Object.assign(new Error(`Lead #${id} not found`), { status: 404 });
@@ -276,6 +287,7 @@ export class CRMStorage {
         stage: "Won",
         status: "Converted",
         estimatedValue: details.contractValue ?? lead.estimatedValue,
+        estimatedCurrency: details.contractCurrency==="XCD" && estimateMinor(details.contractValue)!==null ? "XCD" : null,
         convertedClientDetails: {
           clientId,
           contractValue: details.contractValue ?? lead.estimatedValue,
@@ -344,7 +356,9 @@ export class CRMStorage {
         facebookUrl: primary.facebookUrl || duplicate.facebookUrl,
         instagramUrl: primary.instagramUrl || duplicate.instagramUrl,
         linkedinUrl: primary.linkedinUrl || duplicate.linkedinUrl,
-        estimatedValue: Math.max(primary.estimatedValue || 0, duplicate.estimatedValue || 0)
+        estimatedValue: Math.max(primary.estimatedValue || 0, duplicate.estimatedValue || 0),
+        estimatedCurrency: validEstimateCurrency(primary.estimatedCurrency)&&primary.estimatedCurrency===duplicate.estimatedCurrency
+          && estimateMinor(primary.estimatedValue)!==null&&estimateMinor(duplicate.estimatedValue)!==null?primary.estimatedCurrency:null
       }, author);
 
       // Archive duplicate
@@ -845,6 +859,7 @@ export class CRMStorage {
       lostLeads,
       conversionRate,
       pipelineValue,
+      openPipeline: openPipelineTotals(leads),
       sourcePerformance,
       monthlyTrends,
       locationDistribution
