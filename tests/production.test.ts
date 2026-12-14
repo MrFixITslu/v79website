@@ -15,6 +15,7 @@ fs.writeFileSync(path.join(tmp,'data/vision79_crm_prospects.json'),JSON.stringif
 const validatorPath=process.env.V79_QA_TIQ_CONTRACT;
 const validateTiquet=validatorPath?(await import(validatorPath)).isVersionedApprovedConversion:null;
 let gatewayHits=0;
+let gatewayReceiptAllowed=false;
 const acceptedEvents=new Set<string>();
 const gateway=createServer((req,res)=>{
   gatewayHits++;
@@ -38,7 +39,12 @@ const gateway=createServer((req,res)=>{
     const repeated=acceptedEvents.has(payload.eventId);
     acceptedEvents.add(payload.eventId);
     res.writeHead(repeated?200:201,{'Content-Type':'application/json'});
-    res.end(JSON.stringify({success:true,jobId:'mock-job-1',action:repeated?'already_processed':'created'}));
+    // Simulate a committed conversion whose first HTTP acknowledgement is incomplete.
+    if(!gatewayReceiptAllowed){res.end(JSON.stringify({success:true}));return;}
+    res.end(JSON.stringify({success:true,eventId:payload.eventId,
+      jobId:'11111111-1111-4111-8111-111111111111',
+      clientId:'22222222-2222-4222-8222-222222222222',
+      action:repeated?'already_processed':'created'}));
   });
 });
 await new Promise<void>(r=>gateway.listen(0,'127.0.0.1',r));
@@ -96,6 +102,13 @@ await test('production regression suite',{timeout:30000},async t=>{
   assert.deepEqual([...services.text.matchAll(/<a class="flag-link" href="\/services\/([^"]+)"/g)].map(m=>m[1]), ['business-software','digital-transformation','managed-it-support','ai-automation']);
   for (const route of ['/services/cybersecurity','/apps/tiquet','/faq']) assert.equal((await anon.call(route)).status,200,route);
   assert.equal((await anon.call('/services/not-a-real-service')).status,404);
+  for (const [from,to] of [['/software','/solutions'], ...['hub','tiquet','pos','ffpro','marketing','academy'].map(slug=>['/software/'+slug,'/apps/'+slug])]) {
+   const legacy=await fetch(base+from,{redirect:'manual'});
+   assert.equal(legacy.status,301,from);
+   assert.equal(legacy.headers.get('location'),to);
+   assert.equal((await anon.call(to)).status,200,to);
+  }
+  assert.equal((await anon.call('/software/not-a-real-product')).status,404);
   assert.ok(services.text.includes('href="/contact"'));
   const directResources=await anon.call('/resources');
   assert.equal(directResources.status,200,'V9.3 resources route must beat old static resources folder');
@@ -151,6 +164,17 @@ await test('production regression suite',{timeout:30000},async t=>{
     assert.equal((await anon.call('/api/health')).status,200);
     const response=await anon.call('/api/leads','POST',{name:'Test Contact',company:'Test Co',email:'contact@example.test',phone:'000000000'});
     assert.equal(response.status,201);
+    assert.ok(Number.isSafeInteger(response.data.crmLeadId) && response.data.crmLeadId > 0);
+    const linked=await admin.call('/api/admin/leads');
+    assert.equal(linked.data.find((row:any)=>row.id===response.data.id)?.crmLeadId,response.data.crmLeadId,
+      'Website and CRM records must retain the exact link after the enquiry commits');
+    const repeat=await anon.call('/api/leads','POST',{name:'Repeat Contact',company:'Test Co',email:'contact@example.test',phone:'000000000'});
+    assert.equal(repeat.status,201,'Repeat enquiry should remain capturable');
+    assert.equal(repeat.data.isDuplicate,true,'CRM should flag the repeat enquiry');
+    assert.notEqual(repeat.data.crmLeadId,response.data.crmLeadId,'Repeat enquiry must receive its own CRM ID');
+    const afterRepeat=await admin.call('/api/admin/leads');
+    assert.equal(afterRepeat.data.find((row:any)=>row.id===response.data.id)?.crmLeadId,response.data.crmLeadId);
+    assert.equal(afterRepeat.data.find((row:any)=>row.id===repeat.data.id)?.crmLeadId,repeat.data.crmLeadId);
     let status='pending';
     for(let attempt=0;attempt<30;attempt++){
       const snapshot=await admin.call('/api/admin/leads');
@@ -229,7 +253,15 @@ await test('production regression suite',{timeout:30000},async t=>{
     const clientId=response.data.convertedClientDetails?.clientId;
     assert.ok(clientId);
     let sync:any=null;
-    for(let attempt=0;attempt<50;attempt++){
+    for(let attempt=0;attempt<50&&acceptedEvents.size===previous;attempt++){
+      await new Promise(r=>setTimeout(r,50));
+    }
+    assert.equal(acceptedEvents.size,previous+1,'The simulated receiver committed the first request');
+    sync=await admin.call(`/api/admin/crm/leads/${id}/tiquet-sync`);
+    assert.equal(sync.data.status,'pending','Incomplete HTTP success is not a verified delivery');
+    const unverifiedEventId=sync.data.eventId;
+    gatewayReceiptAllowed=true;
+    for(let attempt=0;attempt<75;attempt++){
       sync=await admin.call(`/api/admin/crm/leads/${id}/tiquet-sync`);
       if(sync.data.status==='sent')break;
       await new Promise(r=>setTimeout(r,100));
@@ -237,6 +269,7 @@ await test('production regression suite',{timeout:30000},async t=>{
     assert.equal(sync.data.status,'sent');
     assert.equal(acceptedEvents.size,previous+1);
     const eventId=sync.data.eventId;
+    assert.equal(eventId,unverifiedEventId,'Verified replay must retain the original event identity');
     const callsBefore=gatewayHits;
     assert.equal((await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',{...approved,contractValue:500})).status,409);
     const repeat=await admin.call(`/api/admin/crm/leads/${id}/convert`,'POST',approved);

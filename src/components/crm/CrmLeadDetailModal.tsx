@@ -57,7 +57,10 @@ export function CrmLeadDetailModal({
   const [savingTask, setSavingTask] = useState(false);
 
   // Conversion form state
-  const [contractValue, setContractValue] = useState(lead.estimatedValue || 10000);
+  const [contractValue, setContractValue] = useState<number|string>(lead.estimatedCurrency==="XCD" ? (lead.estimatedValue ?? "") : "");
+  const [estimateAmount,setEstimateAmount]=useState(String(lead.estimatedValue??""));
+  const [estimateCurrency,setEstimateCurrency]=useState<"XCD"|"USD"|"">(lead.estimatedCurrency??"");
+  useEffect(()=>{setEstimateAmount(String(lead.estimatedValue??""));setEstimateCurrency(lead.estimatedCurrency??"");},[lead.id,lead.estimatedValue,lead.estimatedCurrency]);
   const [billingEmail, setBillingEmail] = useState(lead.email);
   const [conversionNotes, setConversionNotes] = useState("");
   const [proposal,setProposal]=useState<AcceptedCRMProposal|null>(null);
@@ -138,6 +141,7 @@ export function CrmLeadDetailModal({
     try {
       if(!proposalReady)throw Error("Load the existing proposal before continuing.");
       if(!proposal){
+        if(contractValue==="")throw Error("Enter the actual accepted XCD contract value.");
         if(!customerAccepted)throw Error("Review the actual customer acceptance evidence first.");
         const saved=await onRecordAcceptance(lead.id,{customerAccepted:true,contractValue:Number(contractValue),currency:"XCD",billingEmail,acceptanceReference,scope:conversionNotes});
         setProposal(saved);
@@ -324,6 +328,13 @@ export function CrmLeadDetailModal({
                 </div>
               )}
 
+              {!lead.isConverted&&!lead.isArchived&&<form className="glass p-4 rounded-2xl border border-app-border space-y-2 text-xs" onSubmit={e=>{e.preventDefault();if(estimateCurrency&&estimateAmount.trim()!=="")onUpdateLead(lead.id,{estimatedValue:Number(estimateAmount),estimatedCurrency:estimateCurrency});}}>
+                <h3 className="font-bold">Estimate currency reconciliation</h3>
+                <p className="text-app-text-sec">Confirm the amount and currency from the actual estimate. Accepted proposals remain locked by the server.</p>
+                <div className="flex flex-wrap gap-2"><input aria-label="Estimate amount" type="number" min="0" step="0.01" required value={estimateAmount} onChange={e=>setEstimateAmount(e.target.value)} className="bg-app-input border border-app-input-border rounded-lg p-2"/>
+                <select aria-label="Estimate currency" required value={estimateCurrency} onChange={e=>setEstimateCurrency(e.target.value as "XCD"|"USD"|"")} className="bg-app-input border border-app-input-border rounded-lg p-2"><option value="">Unclassified — choose currency</option><option value="XCD">XCD</option><option value="USD">USD</option></select>
+                <button type="submit" disabled={!estimateCurrency} className="bg-sky-600 text-white rounded-lg p-2">Save confirmed estimate</button></div>
+              </form>}
               {/* Contact Information & Channels */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="glass p-4 rounded-2xl border border-app-border space-y-3">
@@ -818,7 +829,7 @@ export function CrmLeadDetailModal({
                     type="number"
                     required
                     value={contractValue} min="0" step="0.01" disabled={!!proposal}
-                    onChange={(e) => setContractValue(Number(e.target.value))}
+                    onChange={(e) => setContractValue(e.target.value===""?"":Number(e.target.value))}
                     className="w-full bg-app-input border border-app-input-border text-app-text rounded-xl p-2.5 text-xs focus:outline-none"
                   />
                 </div>

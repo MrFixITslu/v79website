@@ -1,3 +1,4 @@
+import { estimateLabel, openPipelineTotals, pipelineCurrencyLabel } from "../../crm/pipelineTruth";
 import { useState, useMemo } from "react";
 import { Phone, MapPin, Search, ChevronRight, AlertCircle, Sparkles } from "lucide-react";
 import { CRMLead, PIPELINE_STAGES, PipelineStage, SAINT_LUCIA_LOCATIONS } from "../../crm/types";
@@ -113,7 +114,7 @@ export function CrmPipelineBoard({
       <div className="flex gap-4 overflow-x-auto pb-6 scrollbar-thin">
         {PIPELINE_STAGES.map((stage) => {
           const stageLeads = filteredLeads.filter((l) => l.stage === stage);
-          const stageTotalValue = stageLeads.reduce((acc, l) => acc + (l.estimatedValue || 0), 0);
+          const stageTotal = openPipelineTotals(stageLeads);
 
           return (
             <div
@@ -129,7 +130,7 @@ export function CrmPipelineBoard({
                   </span>
                 </div>
                 <div className="text-[11px] font-mono text-emerald-500 font-semibold">
-                  ${stageTotalValue.toLocaleString()}
+                  {stage==="Won"||stage==="Lost"?"Closed stage":stageTotal.status==="unavailable"?"Unavailable":<>{pipelineCurrencyLabel(stageTotal.xcdMinor,"XCD")} · {pipelineCurrencyLabel(stageTotal.usdMinor,"USD")} · {stageTotal.unclassifiedCount} unclassified</>}
                 </div>
               </div>
 
@@ -181,7 +182,7 @@ export function CrmPipelineBoard({
                             <span>{lead.location}</span>
                           </span>
                           <span className="font-bold text-emerald-500 text-xs">
-                            ${(lead.estimatedValue || 0).toLocaleString()} XCD
+                            {estimateLabel(lead)}
                           </span>
                         </div>
 

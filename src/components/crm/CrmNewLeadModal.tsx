@@ -18,6 +18,7 @@ export function CrmNewLeadModal({ isOpen, onClose, onCreateLead }: CrmNewLeadMod
   const [location, setLocation] = useState("Castries");
   const [serviceRequested, setServiceRequested] = useState(V79_SERVICE_CATALOG[0] || "Managed IT Support");
   const [estimatedValue, setEstimatedValue] = useState(5000);
+  const [estimatedCurrency, setEstimatedCurrency] = useState<"XCD"|"USD">("XCD");
   const [priority, setPriority] = useState<"Low" | "Medium" | "High" | "Urgent">("Medium");
   const [leadSource, setLeadSource] = useState("Direct Phone Call");
   const [message, setMessage] = useState("");
@@ -41,7 +42,8 @@ export function CrmNewLeadModal({ isOpen, onClose, onCreateLead }: CrmNewLeadMod
         whatsapp: whatsapp.trim() || phone.trim() || undefined,
         location,
         serviceRequested,
-        estimatedValue: Number(estimatedValue) || 0,
+        estimatedValue: Number(estimatedValue),
+        estimatedCurrency,
         priority,
         leadSource,
         message: message.trim() || undefined
@@ -167,9 +169,11 @@ export function CrmNewLeadModal({ isOpen, onClose, onCreateLead }: CrmNewLeadMod
             </div>
 
             <div>
-              <label className="text-[10px] font-mono uppercase text-app-text-muted block mb-1">Est. Deal Value (XCD)</label>
+              <label className="text-[10px] font-mono uppercase text-app-text-muted block mb-1">Est. Deal Value</label>
+              <select aria-label="Estimate currency" value={estimatedCurrency} onChange={e=>setEstimatedCurrency(e.target.value==="USD"?"USD":"XCD")} className="w-full bg-app-input border border-app-input-border text-app-text rounded-xl p-2 text-xs mb-1"><option value="XCD">XCD</option><option value="USD">USD</option></select>
               <input
                 type="number"
+                min="0" step="0.01" required
                 value={estimatedValue}
                 onChange={(e) => setEstimatedValue(Number(e.target.value))}
                 className="w-full bg-app-input border border-app-input-border text-app-text rounded-xl p-2.5 text-xs focus:outline-none font-mono"

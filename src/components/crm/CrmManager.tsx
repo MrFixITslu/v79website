@@ -234,6 +234,7 @@ export function CrmManager({ adminToken, onUnauthorized }: CrmManagerProps) {
       if (selectedLead?.id === leadId) {
         setSelectedLead(data);
       }
+      fetchMetrics();
     } catch (e: any) {
       setErrorBanner(e?.message || "Failed to update lead.");
     }
